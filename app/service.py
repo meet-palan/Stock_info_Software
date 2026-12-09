@@ -174,3 +174,126 @@ def reserve(
     result["order"] = get_order(conn, order_id)
     result["stock"] = get_stock(conn)
     return result
+
+# ---------- Dispatch (Step 6) ----------
+
+def dispatch(
+    conn: sqlite3.Connection,
+    actor: str,
+    request_id: str,
+    order_id: str,
+    quantity: int,
+) -> dict:
+    """Ship reserved stock. Reduces on-hand and the reservation by the same amount."""
+    _validate_text("request_id", request_id)
+    _validate_text("order_id", order_id)
+    _validate_quantity(quantity)
+
+    with transaction(conn):
+        order = get_order(conn, order_id)
+        if order is None:
+            raise ServiceError(
+                "ORDER_NOT_FOUND", f"Order {order_id} does not exist.",
+                {"order_id": order_id},
+            )
+
+        if quantity > order["reserved"]:
+            raise ServiceError(
+                "EXCEEDS_RESERVED",
+                f"Requested {quantity} but only {order['reserved']} is reserved on {order_id}.",
+                {"requested": quantity, "reserved": order["reserved"]},
+            )
+
+        conn.execute("UPDATE stock SET on_hand = on_hand - ? WHERE id = 1", (quantity,))
+        conn.execute(
+            "UPDATE orders SET reserved = reserved - ?, dispatched = dispatched + ? "
+            "WHERE order_id = ?",
+            (quantity, quantity, order_id),
+        )
+        conn.execute(
+            "INSERT INTO audit_log (actor, request_id, order_id, action, quantity, created_at) "
+            "VALUES (?, ?, ?, 'DISPATCH', ?, ?)",
+            (actor, request_id, order_id, quantity, now_iso()),
+        )
+
+        result = {
+            "request_id": request_id,
+            "action": "DISPATCH",
+            "order_id": order_id,
+            "status": "ACCEPTED",
+            "requested": quantity,
+            "dispatched_now": quantity,
+        }
+
+    result["order"] = get_order(conn, order_id)
+    result["stock"] = get_stock(conn)
+    return result
+
+
+# ---------- Cancel (Step 6) ----------
+
+def cancel(
+    conn: sqlite3.Connection,
+    actor: str,
+    request_id: str,
+    order_id: str,
+    quantity: int | None = None,
+) -> dict:
+    """Cancel undispatched quantity. quantity=None cancels everything undispatched."""
+    _validate_text("request_id", request_id)
+    _validate_text("order_id", order_id)
+    if quantity is not None:
+        _validate_quantity(quantity)
+
+    with transaction(conn):
+        order = get_order(conn, order_id)
+        if order is None:
+            raise ServiceError(
+                "ORDER_NOT_FOUND", f"Order {order_id} does not exist.",
+                {"order_id": order_id},
+            )
+
+        open_qty = order["open_unreserved"]
+        undispatched = order["reserved"] + open_qty
+        if undispatched == 0:
+            raise ServiceError(
+                "NOTHING_TO_CANCEL",
+                f"{order_id} has no undispatched quantity left.",
+                {"undispatched": 0},
+            )
+
+        to_cancel = undispatched if quantity is None else quantity
+        if to_cancel > undispatched:
+            raise ServiceError(
+                "EXCEEDS_UNDISPATCHED",
+                f"Requested {to_cancel} but only {undispatched} is undispatched on {order_id}. "
+                "Dispatched units cannot be cancelled.",
+                {"requested": to_cancel, "undispatched": undispatched},
+            )
+
+        # Cancel open (unreserved) quantity first, then release reservation
+        released = max(0, to_cancel - open_qty)
+
+        conn.execute(
+            "UPDATE orders SET reserved = reserved - ?, cancelled = cancelled + ? "
+            "WHERE order_id = ?",
+            (released, to_cancel, order_id),
+        )
+        conn.execute(
+            "INSERT INTO audit_log (actor, request_id, order_id, action, quantity, created_at) "
+            "VALUES (?, ?, ?, 'CANCEL', ?, ?)",
+            (actor, request_id, order_id, to_cancel, now_iso()),
+        )
+
+        result = {
+            "request_id": request_id,
+            "action": "CANCEL",
+            "order_id": order_id,
+            "status": "ACCEPTED",
+            "cancelled_now": to_cancel,
+            "reservation_released": released,
+        }
+
+    result["order"] = get_order(conn, order_id)
+    result["stock"] = get_stock(conn)
+    return result
