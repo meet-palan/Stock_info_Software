@@ -1,3 +1,5 @@
+import hashlib
+import json
 import sqlite3
 from contextlib import contextmanager
 from datetime import datetime, timezone
@@ -45,6 +47,72 @@ def _validate_text(name: str, value) -> None:
         raise ServiceError(
             "VALIDATION_ERROR", f"{name} is required.", {name: value}
         )
+
+
+# ---------- Permissions (Step 8) ----------
+
+PERMISSIONS = {
+    "RESERVE": {"SALES"},
+    "CANCEL": {"SALES"},
+    "DISPATCH": {"WAREHOUSE"},
+}
+
+
+def _require_permission(conn: sqlite3.Connection, actor, action: str) -> None:
+    """Look up the actor's role in the database and check it against the action."""
+    row = None
+    if isinstance(actor, str) and actor.strip():
+        row = conn.execute(
+            "SELECT role FROM users WHERE username = ?", (actor,)
+        ).fetchone()
+    if row is None:
+        raise ServiceError(
+            "UNKNOWN_USER", "Unknown user.", {"actor": actor}
+        )
+    if row["role"] not in PERMISSIONS[action]:
+        raise ServiceError(
+            "FORBIDDEN",
+            f"Role {row['role']} is not allowed to {action.lower()} stock.",
+            {"actor": actor, "role": row["role"], "action": action},
+        )
+
+
+# ---------- Duplicate handling (Step 7) ----------
+
+def _fingerprint(action: str, order_id: str, quantity, allow_partial=None) -> str:
+    """A hash of the request details. Same details give the same fingerprint."""
+    payload = json.dumps([action, order_id, quantity, allow_partial])
+    return hashlib.sha256(payload.encode()).hexdigest()
+
+
+def _replay_if_duplicate(conn, request_id: str, fingerprint: str) -> dict | None:
+    """Call inside the transaction. Returns the saved result if this request ID was
+    already accepted with identical details. Raises on same ID, different details."""
+    row = conn.execute(
+        "SELECT fingerprint, response FROM requests WHERE request_id = ?",
+        (request_id,),
+    ).fetchone()
+    if row is None:
+        return None
+    if row["fingerprint"] != fingerprint:
+        raise ServiceError(
+            "REQUEST_ID_CONFLICT",
+            f"Request ID {request_id} was already used with different details.",
+            {"request_id": request_id},
+        )
+    original = json.loads(row["response"])
+    original["duplicate"] = True
+    original["order"] = get_order(conn, original["order_id"])  # current, not original
+    original["stock"] = get_stock(conn)                         # current, not original
+    return original
+
+
+def _save_request(conn, request_id, action, fingerprint, actor, result) -> None:
+    conn.execute(
+        "INSERT INTO requests (request_id, action, fingerprint, response, actor, created_at) "
+        "VALUES (?, ?, ?, ?, ?, ?)",
+        (request_id, action, fingerprint, json.dumps(result), actor, now_iso()),
+    )
 
 
 # ---------- Read functions (Step 4) ----------
@@ -100,7 +168,7 @@ def get_audit(conn: sqlite3.Connection) -> list[dict]:
     return [dict(r) for r in rows]
 
 
-# ---------- Reserve (Step 5) ----------
+# ---------- Reserve ----------
 
 def reserve(
     conn: sqlite3.Connection,
@@ -111,11 +179,17 @@ def reserve(
     allow_partial: bool = False,
 ) -> dict:
     """Reserve stock for an order. Atomic. Raises ServiceError if rejected."""
+    _require_permission(conn, actor, "RESERVE")
     _validate_text("request_id", request_id)
     _validate_text("order_id", order_id)
     _validate_quantity(quantity)
+    fp = _fingerprint("RESERVE", order_id, quantity, bool(allow_partial))
 
     with transaction(conn):
+        dup = _replay_if_duplicate(conn, request_id, fp)
+        if dup is not None:
+            return dup
+
         order = get_order(conn, order_id)
         if order is None:
             raise ServiceError(
@@ -169,13 +243,15 @@ def reserve(
             "reserved_now": granted,
             "unfulfilled": quantity - granted,
         }
+        _save_request(conn, request_id, "RESERVE", fp, actor, result)
 
-    # Balances are read after commit: they show the position after this action
+    result["duplicate"] = False
     result["order"] = get_order(conn, order_id)
     result["stock"] = get_stock(conn)
     return result
 
-# ---------- Dispatch (Step 6) ----------
+
+# ---------- Dispatch ----------
 
 def dispatch(
     conn: sqlite3.Connection,
@@ -185,11 +261,17 @@ def dispatch(
     quantity: int,
 ) -> dict:
     """Ship reserved stock. Reduces on-hand and the reservation by the same amount."""
+    _require_permission(conn, actor, "DISPATCH")
     _validate_text("request_id", request_id)
     _validate_text("order_id", order_id)
     _validate_quantity(quantity)
+    fp = _fingerprint("DISPATCH", order_id, quantity)
 
     with transaction(conn):
+        dup = _replay_if_duplicate(conn, request_id, fp)
+        if dup is not None:
+            return dup
+
         order = get_order(conn, order_id)
         if order is None:
             raise ServiceError(
@@ -224,13 +306,15 @@ def dispatch(
             "requested": quantity,
             "dispatched_now": quantity,
         }
+        _save_request(conn, request_id, "DISPATCH", fp, actor, result)
 
+    result["duplicate"] = False
     result["order"] = get_order(conn, order_id)
     result["stock"] = get_stock(conn)
     return result
 
 
-# ---------- Cancel (Step 6) ----------
+# ---------- Cancel ----------
 
 def cancel(
     conn: sqlite3.Connection,
@@ -240,12 +324,18 @@ def cancel(
     quantity: int | None = None,
 ) -> dict:
     """Cancel undispatched quantity. quantity=None cancels everything undispatched."""
+    _require_permission(conn, actor, "CANCEL")
     _validate_text("request_id", request_id)
     _validate_text("order_id", order_id)
     if quantity is not None:
         _validate_quantity(quantity)
+    fp = _fingerprint("CANCEL", order_id, quantity)
 
     with transaction(conn):
+        dup = _replay_if_duplicate(conn, request_id, fp)
+        if dup is not None:
+            return dup
+
         order = get_order(conn, order_id)
         if order is None:
             raise ServiceError(
@@ -293,7 +383,9 @@ def cancel(
             "cancelled_now": to_cancel,
             "reservation_released": released,
         }
+        _save_request(conn, request_id, "CANCEL", fp, actor, result)
 
+    result["duplicate"] = False
     result["order"] = get_order(conn, order_id)
     result["stock"] = get_stock(conn)
     return result
