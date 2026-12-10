@@ -168,6 +168,12 @@ def get_audit(conn: sqlite3.Connection) -> list[dict]:
     return [dict(r) for r in rows]
 
 
+def get_users(conn: sqlite3.Connection) -> list[dict]:
+    """Demo identities and their roles."""
+    rows = conn.execute("SELECT username, role FROM users ORDER BY username").fetchall()
+    return [dict(r) for r in rows]
+
+
 # ---------- Reserve ----------
 
 def reserve(

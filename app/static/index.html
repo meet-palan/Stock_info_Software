@@ -1,0 +1,421 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Stock tool: M-01 @ W-01</title>
+<style>
+  :root {
+    --bg: #f4f6fb;
+    --card: #ffffff;
+    --ink: #1d2433;
+    --muted: #667085;
+    --line: #e4e7ec;
+    --brand: #4f46e5;
+    --brand-2: #06b6d4;
+    --sales: #6366f1;
+    --warehouse: #f59e0b;
+    --cancel: #ec4899;
+    --ok: #16a34a;
+    --err: #dc2626;
+    --dup: #d97706;
+    --onhand: #0ea5e9;
+    --held: #ef4444;
+    --reserved: #8b5cf6;
+    --available: #10b981;
+    --radius: 14px;
+    --shadow: 0 1px 2px rgba(16, 24, 40, .06), 0 4px 14px rgba(16, 24, 40, .06);
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--bg); color: var(--ink);
+    font-family: "Segoe UI", system-ui, -apple-system, sans-serif; font-size: 15px;
+  }
+  code { font-family: Consolas, "Cascadia Mono", monospace; font-size: .9em;
+         background: rgba(255,255,255,.18); padding: 1px 5px; border-radius: 5px; }
+
+  /* ---------- Header ---------- */
+  header {
+    background: linear-gradient(120deg, var(--brand), #7c3aed 55%, var(--brand-2));
+    color: #fff; padding: 22px 32px 70px;
+  }
+  .head-row { display: flex; align-items: center; justify-content: space-between; gap: 20px;
+              flex-wrap: wrap; max-width: 1180px; margin: 0 auto; padding: 0 32px; }
+  header h1 { margin: 0; font-size: 26px; letter-spacing: .2px; }
+  header p  { margin: 4px 0 0; opacity: .88; }
+  .who {
+    background: rgba(255,255,255,.16); border: 1px solid rgba(255,255,255,.3);
+    border-radius: 999px; padding: 6px 8px 6px 16px; display: flex; align-items: center; gap: 10px;
+  }
+  .who select {
+    border: 0; border-radius: 999px; padding: 7px 12px; font: inherit; font-weight: 600;
+    color: var(--ink); cursor: pointer;
+  }
+  .badge { display: inline-block; padding: 3px 10px; border-radius: 999px; font-size: 12px;
+           font-weight: 700; letter-spacing: .4px; color: #fff; }
+  .badge.SALES { background: var(--sales); }
+  .badge.WAREHOUSE { background: var(--warehouse); }
+
+  main { max-width: 1180px; margin: -48px auto 40px; padding: 0 32px; }
+  .card { background: var(--card); border-radius: var(--radius); box-shadow: var(--shadow);
+          padding: 20px 22px; margin-bottom: 22px; }
+  h2 { margin: 0 0 14px; font-size: 17px; display: flex; align-items: center; gap: 8px; }
+  .hint { font-weight: 400; font-size: 13px; color: var(--muted); }
+
+  /* ---------- Stock tiles ---------- */
+  .tiles { display: grid; grid-template-columns: repeat(4, 1fr); gap: 16px; margin-bottom: 22px; }
+  .tile { background: var(--card); border-radius: var(--radius); box-shadow: var(--shadow);
+          padding: 18px 20px; border-top: 5px solid var(--c); position: relative; overflow: hidden; }
+  .tile::after { content: ""; position: absolute; right: -24px; top: -24px; width: 90px; height: 90px;
+                 border-radius: 50%; background: var(--c); opacity: .09; }
+  .tile .label { color: var(--muted); font-size: 13px; font-weight: 600; text-transform: uppercase;
+                 letter-spacing: .6px; }
+  .tile .value { font-size: 38px; font-weight: 700; color: var(--c); line-height: 1.15; margin-top: 4px; }
+  .tile .note  { color: var(--muted); font-size: 12.5px; }
+  .tile.available { background: linear-gradient(180deg, #ecfdf5, #fff 60%); }
+  .formula { text-align: center; color: var(--muted); font-size: 13.5px; margin: -8px 0 22px; }
+  .formula b { color: var(--ink); }
+  .bump { animation: bump .5s ease; }
+  @keyframes bump { 0% { transform: scale(1); } 40% { transform: scale(1.12); } 100% { transform: scale(1); } }
+
+  /* ---------- Tables ---------- */
+  table { width: 100%; border-collapse: collapse; }
+  th { text-align: left; font-size: 12px; text-transform: uppercase; letter-spacing: .6px;
+       color: var(--muted); padding: 8px 10px; border-bottom: 2px solid var(--line); }
+  td { padding: 10px; border-bottom: 1px solid var(--line); }
+  td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
+  tr:last-child td { border-bottom: 0; }
+  tbody tr:hover { background: #fafbff; }
+
+  .bar { display: flex; height: 12px; border-radius: 999px; overflow: hidden; background: #eef0f4;
+         min-width: 160px; }
+  .bar span { display: block; height: 100%; }
+  .seg-dispatched { background: var(--onhand); }
+  .seg-reserved   { background: var(--reserved); }
+  .seg-cancelled  { background: #cbd5e1; }
+  .seg-open       { background: repeating-linear-gradient(45deg, #fde68a, #fde68a 4px, #fef3c7 4px, #fef3c7 8px); }
+  .legend { display: flex; gap: 16px; flex-wrap: wrap; font-size: 12.5px; color: var(--muted); margin-top: 12px; }
+  .legend i { display: inline-block; width: 11px; height: 11px; border-radius: 3px; margin-right: 5px;
+              vertical-align: -1px; }
+
+  /* ---------- Action cards ---------- */
+  .actions { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; margin-bottom: 22px; }
+  .action { background: var(--card); border-radius: var(--radius); box-shadow: var(--shadow);
+            border-left: 6px solid var(--c); padding: 18px 20px; }
+  .action h3 { margin: 0 0 2px; font-size: 17px; color: var(--c); }
+  .action .who-may { font-size: 12.5px; color: var(--muted); margin-bottom: 12px; }
+  .field { display: flex; flex-direction: column; gap: 4px; margin-bottom: 10px; font-size: 13px;
+           font-weight: 600; color: #344054; }
+  .field input, .field select {
+    font: inherit; font-weight: 400; padding: 9px 11px; border: 1px solid #d0d5dd; border-radius: 9px;
+    background: #fff; color: var(--ink);
+  }
+  .field input:focus, .field select:focus { outline: 3px solid color-mix(in srgb, var(--c) 25%, transparent);
+                                            border-color: var(--c); }
+  .row2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  .check { display: flex; align-items: center; gap: 8px; font-size: 13.5px; margin: 2px 0 12px; }
+  .check input { width: 17px; height: 17px; accent-color: var(--c); }
+  button {
+    font: inherit; font-weight: 700; border: 0; border-radius: 10px; padding: 10px 16px;
+    cursor: pointer; transition: transform .08s ease, filter .15s ease;
+  }
+  button:hover { filter: brightness(1.07); }
+  button:active { transform: translateY(1px); }
+  button:disabled { opacity: .45; cursor: not-allowed; }
+  .action button { width: 100%; color: #fff; background: var(--c); }
+
+  /* ---------- Result panel ---------- */
+  .result-head { display: flex; justify-content: space-between; align-items: center; gap: 12px;
+                 flex-wrap: wrap; margin-bottom: 12px; }
+  #resend { background: #eef2ff; color: var(--brand); }
+  #result {
+    border-radius: 12px; padding: 16px 18px; background: #f8fafc; border: 1px dashed #cbd5e1;
+    color: var(--muted);
+  }
+  #result.ok  { background: #f0fdf4; border: 1px solid #bbf7d0; color: var(--ink); }
+  #result.err { background: #fef2f2; border: 1px solid #fecaca; color: var(--ink); }
+  #result.dup { background: #fffbeb; border: 1px solid #fde68a; color: var(--ink); }
+  .r-title { font-size: 18px; font-weight: 700; margin-bottom: 4px; }
+  #result.ok  .r-title { color: var(--ok); }
+  #result.err .r-title { color: var(--err); }
+  #result.dup .r-title { color: var(--dup); }
+  .r-msg { margin-bottom: 10px; }
+  .kv { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 6px; }
+  .kv span { background: #fff; border: 1px solid var(--line); border-radius: 8px; padding: 4px 9px;
+             font-size: 13px; }
+  .kv b { color: var(--ink); }
+  details { margin-top: 10px; font-size: 13px; }
+  summary { cursor: pointer; color: var(--muted); }
+  pre { background: #0f172a; color: #e2e8f0; padding: 12px; border-radius: 10px; overflow: auto;
+        font-size: 12.5px; }
+
+  /* ---------- Audit ---------- */
+  .pill { display: inline-block; padding: 3px 9px; border-radius: 999px; font-size: 12px; font-weight: 700;
+          color: #fff; }
+  .pill.RESERVE  { background: var(--sales); }
+  .pill.DISPATCH { background: var(--warehouse); }
+  .pill.CANCEL   { background: var(--cancel); }
+  .empty { color: var(--muted); text-align: center; padding: 18px; }
+
+  footer { text-align: center; color: var(--muted); font-size: 12.5px; margin: -16px 0 30px; }
+
+  @media (max-width: 900px) {
+    .tiles { grid-template-columns: repeat(2, 1fr); }
+    .actions { grid-template-columns: 1fr; }
+    main, header { padding-left: 16px; padding-right: 16px; }
+    .head-row { padding: 0; }
+  }
+</style>
+</head>
+<body>
+
+<header>
+  <div class="head-row">
+    <div>
+      <h1>Stock tool</h1>
+      <p>Product <b>M-01</b> boxes &middot; Warehouse <b>W-01</b></p>
+    </div>
+    <div class="who">
+      <span>Acting as</span>
+      <select id="user" aria-label="Acting user"></select>
+      <span id="role" class="badge"></span>
+    </div>
+  </div>
+</header>
+
+<main>
+
+  <!-- Stock -->
+  <section class="tiles" aria-label="Stock">
+    <div class="tile" style="--c: var(--onhand)">
+      <div class="label">On-hand</div><div class="value" id="t-onhand">–</div>
+      <div class="note">Boxes physically in the warehouse</div>
+    </div>
+    <div class="tile" style="--c: var(--held)">
+      <div class="label">Quality hold</div><div class="value" id="t-held">–</div>
+      <div class="note">Damaged, can't be reserved</div>
+    </div>
+    <div class="tile" style="--c: var(--reserved)">
+      <div class="label">Reserved</div><div class="value" id="t-reserved">–</div>
+      <div class="note">Promised to orders, not shipped</div>
+    </div>
+    <div class="tile available" style="--c: var(--available)">
+      <div class="label">Available</div><div class="value" id="t-available">–</div>
+      <div class="note">Free for Sales to promise</div>
+    </div>
+  </section>
+  <div class="formula"><b>Available</b> = on-hand − quality hold − reserved</div>
+
+  <!-- Orders -->
+  <section class="card">
+    <h2>Orders</h2>
+    <table>
+      <thead>
+        <tr><th>Order</th><th class="num">Ordered</th><th class="num">Reserved</th>
+            <th class="num">Dispatched</th><th class="num">Cancelled</th><th class="num">Open</th>
+            <th>Progress</th></tr>
+      </thead>
+      <tbody id="orders"></tbody>
+    </table>
+    <div class="legend">
+      <span><i class="seg-dispatched"></i>Dispatched</span>
+      <span><i class="seg-reserved"></i>Reserved</span>
+      <span><i class="seg-cancelled"></i>Cancelled</span>
+      <span><i class="seg-open"></i>Open (not reserved yet)</span>
+    </div>
+  </section>
+
+  <!-- Actions -->
+  <section class="actions" aria-label="Actions">
+    <div class="action" style="--c: var(--sales)">
+      <h3>Reserve</h3>
+      <div class="who-may">Sales only &middot; promise free boxes to an order</div>
+      <form data-action="reserve">
+        <label class="field">Request ID <input name="request_id" placeholder="e.g. R-01" required></label>
+        <div class="row2">
+          <label class="field">Order <select name="order_id" class="orders"></select></label>
+          <label class="field">Quantity <input name="quantity" type="number" placeholder="e.g. 50" required></label>
+        </div>
+        <label class="check"><input name="allow_partial" type="checkbox"> Allow partial reservation</label>
+        <button>Reserve stock</button>
+      </form>
+    </div>
+
+    <div class="action" style="--c: var(--warehouse)">
+      <h3>Dispatch</h3>
+      <div class="who-may">Warehouse only &middot; ship reserved boxes</div>
+      <form data-action="dispatch">
+        <label class="field">Request ID <input name="request_id" placeholder="e.g. D-01" required></label>
+        <div class="row2">
+          <label class="field">Order <select name="order_id" class="orders"></select></label>
+          <label class="field">Quantity <input name="quantity" type="number" placeholder="e.g. 20" required></label>
+        </div>
+        <div class="check" style="visibility:hidden"><input type="checkbox" tabindex="-1"> spacer</div>
+        <button>Dispatch stock</button>
+      </form>
+    </div>
+
+    <div class="action" style="--c: var(--cancel)">
+      <h3>Cancel</h3>
+      <div class="who-may">Sales only &middot; cancel what is not shipped yet</div>
+      <form data-action="cancel">
+        <label class="field">Request ID <input name="request_id" placeholder="e.g. C-01" required></label>
+        <div class="row2">
+          <label class="field">Order <select name="order_id" class="orders"></select></label>
+          <label class="field">Quantity <input name="quantity" type="number" placeholder="empty = all"></label>
+        </div>
+        <div class="check" style="visibility:hidden"><input type="checkbox" tabindex="-1"> spacer</div>
+        <button>Cancel order quantity</button>
+      </form>
+    </div>
+  </section>
+
+  <!-- Result -->
+  <section class="card">
+    <div class="result-head">
+      <h2 style="margin:0">Last response <span class="hint">every button is shown; the server decides what is allowed</span></h2>
+      <button id="resend" disabled>&#8635; Send the last request again (same request ID)</button>
+    </div>
+    <div id="result">No action yet. Pick a user, fill in a form and press its button.</div>
+  </section>
+
+  <!-- Audit -->
+  <section class="card">
+    <h2>Audit log <span class="hint">accepted changes only</span></h2>
+    <table>
+      <thead>
+        <tr><th class="num">#</th><th>Time (UTC)</th><th>User</th><th>Request ID</th><th>Order</th>
+            <th>Action</th><th class="num">Qty</th></tr>
+      </thead>
+      <tbody id="audit"></tbody>
+    </table>
+  </section>
+</main>
+
+<footer>Reset to the starting stock with <code style="background:#e9ecf5">python -m app.seed</code>, then refresh.</footer>
+
+<script>
+const $ = (id) => document.getElementById(id);
+let users = [], last = null, lastStock = null;
+
+const esc = (v) => String(v ?? "").replace(/[&<>"']/g,
+  (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[ch]));
+
+async function getJSON(path) {
+  const r = await fetch(path);
+  return r.json();
+}
+
+function setTile(id, value, changed) {
+  const el = $(id);
+  el.textContent = value;
+  if (changed) { el.classList.remove("bump"); void el.offsetWidth; el.classList.add("bump"); }
+}
+
+function orderBar(o) {
+  const pct = (n) => (100 * n / o.ordered) + "%";
+  return `<div class="bar" title="dispatched ${o.dispatched}, reserved ${o.reserved}, cancelled ${o.cancelled}, open ${o.open_unreserved}">` +
+    `<span class="seg-dispatched" style="width:${pct(o.dispatched)}"></span>` +
+    `<span class="seg-reserved" style="width:${pct(o.reserved)}"></span>` +
+    `<span class="seg-cancelled" style="width:${pct(o.cancelled)}"></span>` +
+    `<span class="seg-open" style="width:${pct(o.open_unreserved)}"></span></div>`;
+}
+
+async function refresh() {
+  const [s, orders, audit] = await Promise.all(
+    [getJSON("/stock"), getJSON("/orders"), getJSON("/audit")]);
+
+  for (const [key, id] of [["on_hand", "t-onhand"], ["held", "t-held"],
+                           ["reserved", "t-reserved"], ["available", "t-available"]]) {
+    setTile(id, s[key], lastStock !== null && lastStock[key] !== s[key]);
+  }
+  lastStock = s;
+
+  $("orders").innerHTML = orders.map(o =>
+    `<tr><td><b>${esc(o.order_id)}</b></td><td class="num">${esc(o.ordered)}</td>` +
+    `<td class="num">${esc(o.reserved)}</td><td class="num">${esc(o.dispatched)}</td>` +
+    `<td class="num">${esc(o.cancelled)}</td><td class="num">${esc(o.open_unreserved)}</td>` +
+    `<td>${orderBar(o)}</td></tr>`).join("");
+
+  $("audit").innerHTML = audit.length ? audit.map(a =>
+    `<tr><td class="num">${esc(a.id)}</td><td>${esc(a.created_at.replace("T", " ").replace("+00:00", ""))}</td>` +
+    `<td>${esc(a.actor)}</td><td><b>${esc(a.request_id)}</b></td><td>${esc(a.order_id)}</td>` +
+    `<td><span class="pill ${esc(a.action)}">${esc(a.action)}</span></td><td class="num">${esc(a.quantity)}</td></tr>`
+  ).join("") : `<tr><td colspan="7" class="empty">No accepted changes yet.</td></tr>`;
+
+  for (const sel of document.querySelectorAll("select.orders")) {
+    const keep = sel.value;
+    sel.innerHTML = orders.map(o => `<option>${esc(o.order_id)}</option>`).join("");
+    if (keep) sel.value = keep;
+  }
+}
+
+function showRole() {
+  const u = users.find(u => u.username === $("user").value);
+  $("role").textContent = u ? u.role : "";
+  $("role").className = "badge " + (u ? u.role : "");
+}
+
+function chips(obj) {
+  return '<div class="kv">' + Object.entries(obj)
+    .map(([k, v]) => `<span>${esc(k.replaceAll("_", " "))}: <b>${esc(typeof v === "object" ? JSON.stringify(v) : v)}</b></span>`)
+    .join("") + "</div>";
+}
+
+async function send(action, body) {
+  const r = await fetch("/" + action, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "X-User": $("user").value },
+    body: JSON.stringify(body),
+  });
+  const data = await r.json();
+  last = { action, body };
+  $("resend").disabled = false;
+
+  const res = $("result");
+  if (!r.ok) {
+    res.className = "err";
+    res.innerHTML =
+      `<div class="r-title">&#10007; Rejected: ${esc(data.error.code)} <span class="hint">(HTTP ${r.status})</span></div>` +
+      `<div class="r-msg">${esc(data.error.message)}</div>` +
+      chips(data.error.details) +
+      `<div class="r-msg" style="margin-top:10px">Nothing was changed and no audit row was written.</div>`;
+  } else {
+    const { order, stock, ...outcome } = data;
+    res.className = data.duplicate ? "dup" : "ok";
+    const title = data.duplicate
+      ? "&#8635; Duplicate request: original result returned, nothing changed"
+      : (data.status === "PARTIAL" ? "&#9681; Partially accepted" : "&#10003; Accepted");
+    res.innerHTML =
+      `<div class="r-title">${title}</div>` +
+      `<div class="r-msg">${esc(action.toUpperCase())} ${esc(body.order_id)} with request ID <b>${esc(body.request_id)}</b></div>` +
+      chips(outcome) +
+      `<details><summary>Current order and stock (raw response)</summary><pre>${esc(JSON.stringify({ order, stock }, null, 2))}</pre></details>`;
+  }
+  await refresh();
+}
+
+for (const form of document.querySelectorAll("form")) {
+  form.addEventListener("submit", (e) => {
+    e.preventDefault();
+    const f = new FormData(form);
+    const body = { request_id: f.get("request_id").trim(), order_id: f.get("order_id") };
+    const qty = f.get("quantity");
+    if (qty !== "") body.quantity = Number(qty);
+    if (form.dataset.action === "reserve") body.allow_partial = f.get("allow_partial") === "on";
+    send(form.dataset.action, body);
+  });
+}
+
+$("resend").addEventListener("click", () => last && send(last.action, last.body));
+$("user").addEventListener("change", showRole);
+
+(async () => {
+  users = await getJSON("/users");
+  $("user").innerHTML = users.map(u => `<option>${esc(u.username)}</option>`).join("");
+  showRole();
+  await refresh();
+})();
+</script>
+</body>
+</html>
