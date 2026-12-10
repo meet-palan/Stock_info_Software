@@ -125,6 +125,18 @@ def create_app(db_path: str | None = None) -> FastAPI:
     def page():
         return FileResponse(PAGE)
 
+    # ---------- Demo reset ----------
+    # Same as `python -m app.seed`: wipes orders, requests and the audit log and
+    # loads the starting position. A demo convenience, not a business action, so
+    # it is not audited (the audit log itself is cleared).
+
+    @api.post("/reset")
+    def reset_demo():
+        reset(db_path)
+        with db() as conn:
+            return {"status": "RESET", "stock": service.get_stock(conn),
+                    "orders": service.get_orders(conn)}
+
     # ---------- Reads ----------
 
     @api.get("/users")

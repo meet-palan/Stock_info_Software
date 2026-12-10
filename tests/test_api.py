@@ -172,6 +172,21 @@ def test_validation_error_names_the_field(client):
     assert [e["field"] for e in r.json()["error"]["details"]["errors"]] == ["quantity"]
 
 
+def test_reset_restores_starting_position(client):
+    client.post("/reserve", headers=SALES,
+                json={"request_id": "R-01", "order_id": "O-101", "quantity": 50})
+    client.post("/dispatch", headers=WAREHOUSE,
+                json={"request_id": "D-01", "order_id": "O-100", "quantity": 10})
+    r = client.post("/reset")
+    assert r.status_code == 200 and r.json()["status"] == "RESET"
+    assert stock(client) == (100, 10, 30, 60)
+    assert client.get("/audit").json() == []
+    # Saved request IDs were cleared too, so R-01 is a fresh request again
+    again = client.post("/reserve", headers=SALES,
+                        json={"request_id": "R-01", "order_id": "O-101", "quantity": 50})
+    assert again.json()["duplicate"] is False
+
+
 def test_malformed_json_is_422(client):
     r = client.post("/reserve", headers={**SALES, "Content-Type": "application/json"},
                     content="{not json")

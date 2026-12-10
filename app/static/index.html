@@ -47,6 +47,11 @@
     background: rgba(255,255,255,.16); border: 1px solid rgba(255,255,255,.3);
     border-radius: 999px; padding: 6px 8px 6px 16px; display: flex; align-items: center; gap: 10px;
   }
+  #reset {
+    background: rgba(255,255,255,.92); color: var(--brand); border-radius: 999px;
+    padding: 7px 14px; margin-left: 4px; white-space: nowrap;
+  }
+  #reset.confirm { background: #fef2f2; color: var(--err); box-shadow: 0 0 0 2px #fecaca; }
   .who select {
     border: 0; border-radius: 999px; padding: 7px 12px; font: inherit; font-weight: 600;
     color: var(--ink); cursor: pointer;
@@ -179,6 +184,7 @@
       <span>Acting as</span>
       <select id="user" aria-label="Acting user"></select>
       <span id="role" class="badge"></span>
+      <button id="reset" type="button" title="Put everything back to the starting stock">&#10227; Reset demo</button>
     </div>
   </div>
 </header>
@@ -292,7 +298,7 @@
   </section>
 </main>
 
-<footer>Reset to the starting stock with <code style="background:#e9ecf5">python -m app.seed</code>, then refresh.</footer>
+<footer>Use <b>Reset demo</b> (top right) or run <code style="background:#e9ecf5">python -m app.seed</code> to go back to the starting stock.</footer>
 
 <script>
 const $ = (id) => document.getElementById(id);
@@ -408,6 +414,36 @@ for (const form of document.querySelectorAll("form")) {
 }
 
 $("resend").addEventListener("click", () => last && send(last.action, last.body));
+
+// Reset: first click arms it, second click (within 4 s) resets. No pop-up dialog.
+let resetTimer = null;
+$("reset").addEventListener("click", async () => {
+  const btn = $("reset");
+  if (!btn.classList.contains("confirm")) {
+    btn.classList.add("confirm");
+    btn.textContent = "Click again to reset";
+    resetTimer = setTimeout(() => { btn.classList.remove("confirm"); btn.innerHTML = "&#10227; Reset demo"; }, 4000);
+    return;
+  }
+  clearTimeout(resetTimer);
+  btn.classList.remove("confirm");
+  btn.innerHTML = "&#10227; Reset demo";
+  const r = await fetch("/reset", { method: "POST" });
+  last = null;
+  $("resend").disabled = true;
+  document.querySelectorAll("form").forEach(f => f.reset());
+  const res = $("result");
+  if (r.ok) {
+    res.className = "ok";
+    res.innerHTML = `<div class="r-title">&#10227; Reset to the starting stock</div>` +
+      `<div class="r-msg">On-hand 100, quality hold 10, reserved 30 (O-100), available 60. ` +
+      `Orders are back to their starting position; saved request IDs and the audit log were cleared.</div>`;
+  } else {
+    res.className = "err";
+    res.innerHTML = `<div class="r-title">&#10007; Reset failed (HTTP ${r.status})</div>`;
+  }
+  await refresh();
+});
 $("user").addEventListener("change", showRole);
 
 (async () => {
